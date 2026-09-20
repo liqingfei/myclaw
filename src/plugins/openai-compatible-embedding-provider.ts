@@ -464,13 +464,31 @@ async function createOpenAICompatibleEmbeddingProvider(
     if (inputs.length === 0) {
       return [];
     }
-    return await postEmbeddingRequest({
-      client,
-      input: inputs.map(embeddingInputToText),
-      signal: callOptions?.signal,
-      inputType: callOptions?.inputType,
-      deadlineControl: callOptions?.[MEMORY_SEARCH_DEADLINE_CONTROL],
-    });
+    // DashScope and some providers limit batch size to 10
+    const MAX_BATCH_SIZE = 10;
+    if (inputs.length <= MAX_BATCH_SIZE) {
+      return await postEmbeddingRequest({
+        client,
+        input: inputs.map(embeddingInputToText),
+        signal: callOptions?.signal,
+        inputType: callOptions?.inputType,
+        deadlineControl: callOptions?.[MEMORY_SEARCH_DEADLINE_CONTROL],
+      });
+    }
+    // Split into chunks and process sequentially
+    const results: number[][] = [];
+    for (let i = 0; i < inputs.length; i += MAX_BATCH_SIZE) {
+      const chunk = inputs.slice(i, i + MAX_BATCH_SIZE);
+      const chunkResults = await postEmbeddingRequest({
+        client,
+        input: chunk.map(embeddingInputToText),
+        signal: callOptions?.signal,
+        inputType: callOptions?.inputType,
+        deadlineControl: callOptions?.[MEMORY_SEARCH_DEADLINE_CONTROL],
+      });
+      results.push(...chunkResults);
+    }
+    return results;
   };
   return {
     provider: {
