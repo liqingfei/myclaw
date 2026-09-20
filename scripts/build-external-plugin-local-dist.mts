@@ -191,8 +191,8 @@ export async function buildExternalPluginLocalDist(
         continue;
       }
       const source = path.join(result.outDir, entry);
-      fs.cpSync(source, path.join(targetDir, entry), { recursive: true });
-      fs.rmSync(source, { recursive: true, force: true });
+      // Move within the checkout: recursive cpSync can fail on VirtioFS.
+      fs.renameSync(source, path.join(targetDir, entry));
     }
     if (fs.readdirSync(result.outDir).length === 0) {
       fs.rmdirSync(result.outDir);

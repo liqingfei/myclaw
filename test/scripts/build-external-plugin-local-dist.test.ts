@@ -2,7 +2,7 @@ import { execFileSync, spawnSync, type SpawnSyncOptions } from "node:child_proce
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveBuildAllSteps, runBuildAllSteps } from "../../scripts/build-all.mts";
 import {
   buildExternalPluginLocalDist,
@@ -163,7 +163,17 @@ fs.writeFileSync("assets/generated.txt", "generated asset");
     }
     const build = () => buildExternal(repoRoot);
     const builds = () => readText(repoRoot, "builds.txt");
-    await build();
+    const rename = vi.spyOn(fs, "renameSync");
+    try {
+      await build();
+      // Stage by moving entries, avoiding recursive copies on VirtioFS.
+      expect(rename).toHaveBeenCalledWith(
+        path.join(repoRoot, "extensions/first/dist/index.js"),
+        path.join(repoRoot, "dist/extensions/first/index.js"),
+      );
+    } finally {
+      rename.mockRestore();
+    }
     expect(builds()).toBe("first\nsecond\n");
     fs.rmSync(path.join(repoRoot, "dist"), { recursive: true });
     for (const id of ["first", "second"]) {
