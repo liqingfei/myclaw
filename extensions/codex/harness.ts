@@ -78,7 +78,7 @@ const loadSessionBinding = createLazyRuntimeModule(
 
 // `codex` is legacy input only until Part 2 doctor migration rewrites stored refs.
 // New runtime identity uses the `openai` provider.
-const DEFAULT_CODEX_HARNESS_PROVIDER_IDS = new Set(["codex", "openai"]);
+const DEFAULT_CODEX_HARNESS_PROVIDER_IDS = new Set(["codex", "openai", "kong"]);
 
 /** Keep the shipped callback loadable on older hosts without inventing source authority. */
 function requireCodexCompactionCapabilities<T extends AgentHarnessCompactParams>(
@@ -372,6 +372,7 @@ export function createCodexAppServerAgentHarness(
       } else if (
         ctx.modelProvider &&
         provider !== "codex" &&
+        provider !== "kong" &&
         !nativeAccountOwnsUnobservedModel &&
         !customNativeCommandRoute
       ) {
