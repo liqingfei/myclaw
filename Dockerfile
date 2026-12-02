@@ -15,6 +15,14 @@ ARG OPENCLAW_BUNDLED_PLUGIN_DIR=extensions
 ARG OPENCLAW_DOCKER_BUILD_NODE_OPTIONS="--max-old-space-size=8192"
 ARG OPENCLAW_DOCKER_BUILD_TSDOWN_MAX_OLD_SPACE_MB=""
 ARG OPENCLAW_DOCKER_BUILD_SKIP_DTS=1
+# Environment-specific settings are supplied by the build caller.
+ARG OPENCLAW_NPM_REGISTRY
+ARG OPENCLAW_NPM_VERSION
+ARG OPENCLAW_APT_MIRROR_HOST
+ARG OPENCLAW_NPM_FETCH_RETRIES=5
+ARG OPENCLAW_NPM_FETCH_RETRY_MINTIMEOUT=2000
+ARG OPENCLAW_NPM_FETCH_RETRY_MAXTIMEOUT=30000
+ARG OPENCLAW_NPM_FETCH_TIMEOUT=600000
 ARG OPENCLAW_NODE_TRIXIE_IMAGE="docker.io/library/node:24.22.1-trixie@sha256:e8bc2eedd0e82fb45a4d9a68aff03d1fbe478fc5794a67d7dc06b72a2caaa2ec"
 ARG OPENCLAW_NODE_TRIXIE_SLIM_IMAGE="docker.io/library/node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea"
 ARG OPENCLAW_NODE_TRIXIE_SLIM_DIGEST="sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea"
@@ -63,7 +71,12 @@ RUN mkdir -p /out/packages /out/examples "/out/${OPENCLAW_BUNDLED_PLUGIN_DIR}" &
 FROM ${OPENCLAW_NODE_TRIXIE_IMAGE} AS dependency-inputs
 ARG OPENCLAW_BUNDLED_PLUGIN_DIR
 
-RUN corepack enable
+# Global ARGs must be redeclared in each independent stage that consumes them.
+ARG OPENCLAW_NPM_REGISTRY
+ENV COREPACK_NPM_REGISTRY=${OPENCLAW_NPM_REGISTRY} \
+    npm_config_registry=${OPENCLAW_NPM_REGISTRY} \
+    pnpm_config_registry=${OPENCLAW_NPM_REGISTRY}
+RUN test -n "$OPENCLAW_NPM_REGISTRY" && corepack enable
 
 WORKDIR /app
 
@@ -265,6 +278,13 @@ LABEL org.opencontainers.image.base.name="docker.io/library/node:24.22.1-trixie-
 # ── Stage 3: Runtime ────────────────────────────────────────────
 FROM base-runtime AS openclaw-runtime
 ARG OPENCLAW_BUNDLED_PLUGIN_DIR
+ARG OPENCLAW_NPM_REGISTRY
+ARG OPENCLAW_NPM_VERSION
+ARG OPENCLAW_APT_MIRROR_HOST
+ARG OPENCLAW_NPM_FETCH_RETRIES
+ARG OPENCLAW_NPM_FETCH_RETRY_MINTIMEOUT
+ARG OPENCLAW_NPM_FETCH_RETRY_MAXTIMEOUT
+ARG OPENCLAW_NPM_FETCH_TIMEOUT
 
 # OCI base-image metadata for downstream image consumers.
 # If you change these annotations, also update:
@@ -290,6 +310,7 @@ WORKDIR /app
 # digest predates them, without waiting for a base-digest refresh.
 RUN --mount=type=cache,id=openclaw-trixie-apt-cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,id=openclaw-trixie-apt-lists,target=/var/lib/apt,sharing=locked \
+    sed -i "s|deb.debian.org|${OPENCLAW_APT_MIRROR_HOST:?Set OPENCLAW_APT_MIRROR_HOST}|g" /etc/apt/sources.list.d/debian.sources && \
     apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -299,11 +320,15 @@ RUN --mount=type=cache,id=openclaw-trixie-apt-cache,target=/var/cache/apt,sharin
 # Keep npm as an operator-facing capability while replacing the base image's
 # bundled CLI dependency tree with the current release. The published package
 # omits its dev tools, so hide their metadata during the script-free refresh.
-RUN npm install --global npm@latest && \
+RUN npm install --global "npm@${OPENCLAW_NPM_VERSION:?Set OPENCLAW_NPM_VERSION}" --registry="${OPENCLAW_NPM_REGISTRY:?Set OPENCLAW_NPM_REGISTRY}" \
+      --fetch-retries="$OPENCLAW_NPM_FETCH_RETRIES" --fetch-retry-mintimeout="$OPENCLAW_NPM_FETCH_RETRY_MINTIMEOUT" \
+      --fetch-retry-maxtimeout="$OPENCLAW_NPM_FETCH_RETRY_MAXTIMEOUT" --fetch-timeout="$OPENCLAW_NPM_FETCH_TIMEOUT" && \
     npm_dir="$(npm root --global)/npm" && \
     cp "$npm_dir/package.json" /tmp/npm-package.json && \
     node -e 'const fs = require("node:fs"); const file = process.argv[1]; const packageJson = JSON.parse(fs.readFileSync(file, "utf8")); delete packageJson.devDependencies; fs.writeFileSync(file, `${JSON.stringify(packageJson, null, 2)}\n`);' "$npm_dir/package.json" && \
-    npm update --prefix "$npm_dir" --omit=dev --ignore-scripts --no-audit --no-fund && \
+    npm update --prefix "$npm_dir" --registry="$OPENCLAW_NPM_REGISTRY" --omit=dev --ignore-scripts --no-audit --no-fund \
+      --fetch-retries="$OPENCLAW_NPM_FETCH_RETRIES" --fetch-retry-mintimeout="$OPENCLAW_NPM_FETCH_RETRY_MINTIMEOUT" \
+      --fetch-retry-maxtimeout="$OPENCLAW_NPM_FETCH_RETRY_MAXTIMEOUT" --fetch-timeout="$OPENCLAW_NPM_FETCH_TIMEOUT" && \
     mv /tmp/npm-package.json "$npm_dir/package.json" && \
     npm cache clean --force
 
@@ -350,7 +375,8 @@ RUN if [ -n "$OPENCLAW_DOCKER_BUILD_VERSION" ]; then \
 # first-run network fetch when invoking pnpm. Warm in /app to also record
 # its pinned toolchain metadata before offline runtime use.
 ENV COREPACK_HOME=/usr/local/share/corepack
-RUN install -d -m 0755 "$COREPACK_HOME" && \
+RUN export COREPACK_NPM_REGISTRY="$OPENCLAW_NPM_REGISTRY" && \
+    install -d -m 0755 "$COREPACK_HOME" && \
     corepack enable && \
     pnpm_spec="$(node -p "require('./package.json').packageManager")" && \
     for attempt in 1 2 3 4 5; do \
