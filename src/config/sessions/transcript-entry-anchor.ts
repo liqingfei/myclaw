@@ -14,6 +14,31 @@ export type TranscriptEntryAnchor = Readonly<{
   idempotencyKey?: string;
 }>;
 
+/** Verify that a storage receipt belongs to the admitted writer's transcript. */
+export function transcriptAnchorMatchesTarget(
+  anchor: TranscriptEntryAnchor,
+  target: Pick<TranscriptEntryAnchor, "agentId" | "sessionKey" | "sessionId">,
+): boolean {
+  return (
+    anchor.agentId === target.agentId &&
+    anchor.sessionKey === target.sessionKey &&
+    anchor.sessionId === target.sessionId
+  );
+}
+
+/** An assistant receipt must follow its user admission in the same durable history. */
+export function isTranscriptTurnContinuation(
+  admission: TranscriptTurnAdmission,
+  terminal: TranscriptEntryAnchor,
+): boolean {
+  return (
+    transcriptAnchorMatchesTarget(terminal, admission) &&
+    terminal.storePath === admission.storePath &&
+    terminal.generation === admission.generation &&
+    terminal.rawSeq > admission.rawSeq
+  );
+}
+
 export function sameTranscriptEntryAnchor(
   left: TranscriptEntryAnchor,
   right: TranscriptEntryAnchor | undefined,
