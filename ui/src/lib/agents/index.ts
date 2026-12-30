@@ -368,7 +368,11 @@ export function createAgentCapability(gateway: AgentGateway) {
           pending.isCurrent,
         );
         if (created) {
-          completeAgentCreation(state, pending, { id: created.agentId, name: created.name });
+          completeAgentCreation(state, pending, {
+            id: created.agentId,
+            name: created.name,
+            ...(created.model ? { model: { primary: created.model } } : {}),
+          });
         }
         return created;
       } finally {

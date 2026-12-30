@@ -56,10 +56,15 @@ async function startGatewayServerWithSdkHost(
     void beginMacOSSystemCaWarmupOnce({ log });
   }
   let startupSettled: Promise<void>;
+  let retireQoder: (() => void) | undefined;
   let tailscaleStopping: Promise<void> | undefined;
   let stopStartingTailscale: (() => void) | undefined;
   const { closeOnStartupFailure, prepareClose, terminalSessions, shutdownRuntime } = gatewayKernel;
   try {
+    if (opts.qoderExecutionSupervisor && !opts.updateCanary) {
+      const { installQoderGateway } = await import("../agents/harness/qoder-gateway.js");
+      retireQoder = installQoderGateway(gatewayKernel.pluginRuntime.registry, opts.qoderExecutionSupervisor);
+    }
     const transport = await createGatewayHttpTransport({
       ...gatewayKernel.createHttpTransportOptions(),
       httpRequestLifetime: gatewayKernel.gatewayRequestContext,
@@ -130,6 +135,7 @@ async function startGatewayServerWithSdkHost(
     startupSettled = startup.startupSettled;
     signal?.throwIfAborted();
   } catch (err) {
+    retireQoder?.();
     // Failed startup must release work whose normal timer was never armed.
     releasePostReadyWork();
     return await rethrowGatewayStartupError(err, () => closeOnStartupFailure(err));
@@ -162,6 +168,7 @@ async function startGatewayServerWithSdkHost(
     getTailscaleIngressEndpoint: gatewayKernel.transportBridge.getTailscaleIngressEndpoint,
     close: (optsLocal) => {
       if (!closePromise) {
+        retireQoder?.();
         closePromise = gatewayKernel
           .runClose(async () => {
             const preparedClose = prepareClose(optsLocal);

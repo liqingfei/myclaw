@@ -66,6 +66,8 @@ export type GatewayServerOptions = {
   >;
   /** Internal, closure-bound host authority. Direct servers have no native lifecycle owner. */
   hostLifecycle?: GatewayHostLifecycle;
+  /** Embedded host only. Never populate from config, a plugin registration or RPC. */
+  qoderExecutionSupervisor?: import("../agents/harness/qoder-execution.js").QoderExecutionSupervisor;
   /** Internal startup ownership; direct callers own their awaited startup work. */
   startupOperation?: GatewayStartupOperation;
   /** Host decision after startup fails; only process-exiting rollback may retain cleanup. */

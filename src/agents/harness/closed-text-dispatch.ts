@@ -1,11 +1,12 @@
 import type { EmbeddedRunAttemptInternalParams } from "../embedded-agent-runner/run/internal-params.js";
+import type { TranscriptTurnAdmission } from "../../config/sessions/transcript-entry-anchor.js";
 import { bindClosedTextTurn, type TextScope, type ClosedCarrier } from "./closed-text-turn.js";
 import { bindHarnessModelExecution } from "./host-source-authority.js";
 import type { AgentHarness, AgentHarnessAttemptParamsV2 } from "./types.js";
 
 // Private host composition point. No plugin registration, manifest, config or
 // RPC field is a grant. Without a host-owned carrier the stock check still runs.
-type Issuer = (scope: TextScope) => ClosedCarrier | undefined;
+type Issuer = (scope: TextScope, admission: TranscriptTurnAdmission) => ClosedCarrier | undefined;
 const carriers = new WeakMap<
   AgentHarness,
   { owner: string; issue: Issuer; stop: AbortController }
@@ -85,12 +86,12 @@ export function prepareClosedTextDispatch(
     }
   };
   source();
-  const carrier = grant.issue(scope);
+  const carrier = grant.issue(scope, Object.freeze({ ...user }));
   if (!carrier) {
     return undefined;
   }
   const { storePath } = user;
-  const turn = bindClosedTextTurn(scope, {
+  const prepare = () => bindClosedTextTurn(scope, {
     carrier,
     source,
     admission: () => recorder.getAdmissionReceipt(),
@@ -117,6 +118,13 @@ export function prepareClosedTextDispatch(
       return saved.result;
     },
   });
+  let turn: ReturnType<typeof prepare>;
+  try {
+    turn = prepare();
+  } catch (error) {
+    carrier.release?.();
+    throw error;
+  }
   return {
     release: turn.release,
     params: {

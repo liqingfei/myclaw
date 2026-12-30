@@ -43,6 +43,20 @@ function savedAgent(agentId: string) {
 const absentAgent = { exists: true, valid: true, sourceConfig: {} };
 
 describe("agent creation outcome recovery", () => {
+  it("keeps the inherited primary in the first roster without a page reload", async () => {
+    const { agents, create, request } = await fixture();
+    request.mockImplementationOnce(async (method, params) => ({
+      ...(await createResponse(method, params)),
+      model: "qoderharness/auto",
+    }));
+    const result = await create();
+    expect(agents.state.agentsList?.agents[0]).toMatchObject({
+      id: result?.agentId,
+      model: { primary: "qoderharness/auto" },
+    });
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
   it("does not retain an unsent attempt after disconnecting before dispatch", async () => {
     const { agents, request, harness, roster } = await fixture();
     const original = agents.create("New agent");

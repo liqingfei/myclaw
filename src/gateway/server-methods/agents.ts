@@ -25,6 +25,8 @@ import {
   sanitizeAgentIdentityLine,
 } from "../../agents/identity-file.js";
 import { resolveAgentIdentity } from "../../agents/identity.js";
+import { splitTrailingAuthProfile } from "../../agents/model-ref-profile.js";
+import { resolveConfiguredPrimaryModelForAgent } from "../../agents/utility-model.js";
 import { getAgentWorkspaceAccess } from "../../agents/workspace-access.js";
 import { DEFAULT_IDENTITY_FILENAME, ensureAgentWorkspace } from "../../agents/workspace.js";
 import { applyAgentConfig } from "../../commands/agents.config.js";
@@ -389,6 +391,12 @@ export const agentsHandlers: GatewayRequestHandlers = {
         }
       }
       diagnostics?.mark("response");
+      // The new chat can open before agents.list refreshes. Report the inherited
+      // selection without writing an agent override or disclosing a profile.
+      const inherited = preparation && applied && !result.model
+        ? resolveConfiguredPrimaryModelForAgent({ cfg: result.config, agentId: result.agentId })
+        : undefined;
+      const selected = result.model ?? (inherited && splitTrailingAuthProfile(inherited).model);
       respond(
         true,
         {
@@ -397,7 +405,7 @@ export const agentsHandlers: GatewayRequestHandlers = {
           name: result.name,
           workspace: result.workspace,
           agentDir: result.agentDir,
-          ...(result.model ? { model: result.model } : {}),
+          ...(selected ? { model: selected } : {}),
           ...(onboarding ? { onboarding } : {}),
         },
         undefined,

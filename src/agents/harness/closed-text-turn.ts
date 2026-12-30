@@ -17,7 +17,37 @@ export type TextScope = Readonly<{
   modelId: string;
 }>;
 type Lease = Readonly<{ signal: AbortSignal; assertCurrent(): void; release(): void }>;
+type InputScope = Readonly<
+  TextScope & {
+    accountId: string;
+    epoch: number;
+    workerSession: string;
+    resumed: boolean;
+    profile: "single-main-text-v1";
+  }
+>;
+type InputAuthority = Readonly<{
+  accountId: string;
+  epoch: number;
+  acquire(scope: InputScope): Lease &
+    Readonly<{ scope: InputScope; expiresAt: number; isBound(transport: unknown): boolean }>;
+}>;
+type MirrorEntry = { type: string; [key: string]: unknown };
+type MirrorKey = { projectKey: string; sessionId: string; subpath?: string };
+export type ClosedSession = Readonly<{
+  projectKey: string;
+  workerSession: string;
+  resumed: boolean;
+  load(): Promise<MirrorEntry[] | null>;
+  open(id: string, resume: boolean, readHistory: () => MirrorEntry[]): unknown;
+  publish(entries: MirrorEntry[], terminal: TranscriptEntryAnchor, check: () => void): Promise<void>;
+}>;
 export type ClosedCarrier = Readonly<{
+  sessionStore?: ClosedSession;
+  release?(): void;
+  // Only a host-issued carrier can supply this. Never infer isolation from
+  // the selected model, the plugin's manifest or the absence of tools.
+  inputAuthority?: InputAuthority;
   assertCurrent(): void;
   open(sessionId: string, resumed: boolean): unknown;
 }>;
@@ -96,16 +126,61 @@ export function bindClosedTextTurn(
     try {
       lease?.release();
     } finally {
-      ended.abort();
+      try {
+        ports.carrier.release?.();
+      } finally {
+        ended.abort();
+      }
     }
   }
+  const session = ports.carrier.sessionStore;
+  let terminal: TranscriptEntryAnchor | undefined;
+  let loading = false;
+  let loaded = false;
+  let published = false;
+  function checkKey(key: MirrorKey) {
+    current();
+    check(session && key.projectKey === session.projectKey &&
+      key.sessionId === session.workerSession && key.subpath === undefined);
+  }
+  const sessionStore = session && Object.freeze({
+    projectKey: session.projectKey,
+    workerSession: session.workerSession,
+    resumed: session.resumed,
+    store: Object.freeze({
+      async load(key: MirrorKey) {
+        checkKey(key);
+        check(!loading && !opened);
+        loading = true;
+        const rows = await session.load();
+        current();
+        loaded = true;
+        return rows;
+      },
+      async append(key: MirrorKey, rows: MirrorEntry[]) {
+        checkKey(key);
+        check(terminal && !published && Array.isArray(rows) && rows.length);
+        published = true;
+        await session.publish(structuredClone(rows), terminal, current);
+        current();
+      },
+    }),
+    open(id: string, resume: boolean, readHistory: () => MirrorEntry[]) {
+      current();
+      check(!opened && loaded && id === session.workerSession && resume === session.resumed);
+      opened = true;
+      return session.open(id, resume, readHistory);
+    },
+  });
   const capability = Object.freeze({
     ...fixed,
+    ...(sessionStore && { sessionStore }),
     protocol: "host-text-v1" as const,
+    ...(ports.carrier.inputAuthority && { inputAuthority: ports.carrier.inputAuthority }),
     assertCurrent: current,
     open(id: string, resume: boolean) {
       current();
-      check(!opened && typeof id === "string" && id.trim() && typeof resume === "boolean");
+      check(!session && !opened && typeof id === "string" && id.trim() && typeof resume === "boolean");
       opened = true;
       return ports.carrier.open(id, resume);
     },
@@ -163,6 +238,10 @@ export function bindClosedTextTurn(
           row.content[0].type === "text" &&
           row.content[0].text === text,
       );
+      if (session) {
+        check(saved.anchor.effectiveParentId === receipt.entryId);
+        terminal = Object.freeze({ ...saved.anchor });
+      }
       return { messageId: saved.messageId, appended: saved.appended };
     },
   });

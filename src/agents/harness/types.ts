@@ -507,6 +507,8 @@ export type AgentHarnessDescendantCancellationResult = {
 /** Activation-only native readiness check; it does not authorize a model turn. */
 type AgentHarnessSetupVerificationContext = {
   config: OpenClawConfig;
+  /** Prospective agent whose workspace and model were resolved together. */
+  agentId?: string;
   provider: string;
   modelId: string;
   workspaceDir: string;

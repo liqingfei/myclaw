@@ -218,6 +218,7 @@ export async function verifySetupHarness(params: {
       await raceWithAbortSignal(
         verify({
           config: route.runConfig,
+          agentId: route.agentId,
           provider: route.provider,
           modelId: route.model,
           workspaceDir,

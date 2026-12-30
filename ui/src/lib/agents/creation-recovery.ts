@@ -1,7 +1,7 @@
 import type { GatewayBrowserClient } from "../../api/gateway.ts";
 import type { AgentsCreateResult } from "../../api/types.ts";
 
-export type AgentCreationResult = Pick<AgentsCreateResult, "agentId" | "name"> & {
+export type AgentCreationResult = Pick<AgentsCreateResult, "agentId" | "name" | "model"> & {
   onboarding: NonNullable<AgentsCreateResult["onboarding"]>;
 };
 

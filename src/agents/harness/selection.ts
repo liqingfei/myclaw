@@ -434,8 +434,15 @@ export async function runAgentHarnessAttempt(
             hostOpenClawAuthority && preparedParams.pluginHarnessToolPolicyRestricted
               ? { ...preparedParams, pluginHarnessToolPolicyRestricted: false }
               : preparedParams;
+          const eligibleForClosedText =
+            !selection.builtIn && !nativePermissionsConsented && !hostOpenClawAuthority;
+          if (eligibleForClosedText && selection.ownerPluginId === "qoderharness" &&
+              harness.id === "qoderharness" && baseParams.pluginHarnessToolPolicyRestricted === true) {
+            const { bindQoderGatewayAttempt } = await import("./qoder-gateway.js");
+            bindQoderGatewayAttempt(harness);
+          }
           const closed =
-            !selection.builtIn && !nativePermissionsConsented && !hostOpenClawAuthority
+            eligibleForClosedText
               ? prepareClosedTextDispatch(
                   harness,
                   selection.ownerPluginId,
