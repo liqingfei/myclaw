@@ -569,6 +569,8 @@ export async function verifySetupInferenceConfig(
     onVerifiedExecution?: (binding: SystemAgentVerifiedInferenceBinding) => void;
     requireExecutionOwner?: boolean;
     assertSourceCurrent?: () => void;
+    /** Agent creation only. Open an empty chat after native readiness, without a model turn. */
+    onNativeAgentReady?: () => void;
     signal?: AbortSignal;
     /** A model being chosen in setup gets a context warning; existing routes keep the runtime guard. */
     candidateSetup?: true;
@@ -597,6 +599,36 @@ export async function verifySetupInferenceConfig(
     : configuredRoute;
   const requireExecutionOwner =
     params.requireExecutionOwner === true || params.onVerifiedExecution !== undefined;
+  if (params.onNativeAgentReady && !requireExecutionOwner && params.modelTarget === "primary" &&
+      route.provider === "qoderharness") {
+    // A hidden probe has no user admission or persistent session. Use the
+    // same owner-checked native verification as activation. Never fall back
+    // to a model call if this route cannot verify its own readiness.
+    if (route.runner !== "embedded" || route.agentHarnessRuntimeOverride !== "qoderharness") {
+      return { ok: false, status: "unavailable", error: "Qoder native runtime required." };
+    }
+    const { verifySetupHarness } = await import("./setup-inference-harness.js");
+    await using nativeCache = createPluginCache();
+    try {
+      const verified = await verifySetupHarness({
+        route,
+        cache: nativeCache,
+        signal: params.signal,
+        assertCurrent: () => {
+          params.signal?.throwIfAborted();
+          params.assertSourceCurrent?.();
+        },
+      });
+      if (!verified) {
+        return { ok: false, status: "unavailable", error: "Qoder native setup unavailable." };
+      }
+      params.assertSourceCurrent?.();
+      params.onNativeAgentReady();
+      return { ok: true, modelRef: route.modelLabel, latencyMs: verified.latencyMs };
+    } catch (error) {
+      return { ok: false, status: "unavailable", error: await redactSetupInferenceError(error) };
+    }
+  }
   const baselineRoute = requireExecutionOwner
     ? await projectInferenceRoute(params.config, route.agentId, { modelTarget: params.modelTarget })
     : undefined;

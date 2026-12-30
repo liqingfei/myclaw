@@ -70,6 +70,18 @@ function activeConfig() {
     hash: "source-hash",
   } as Awaited<ReturnType<typeof config.readConfigFileSnapshot>>);
 }
+it("leaves the first message to the user only after native readiness", async () => {
+  activeConfig();
+  vi.mocked(verifySetupInferenceConfig).mockImplementationOnce(async (options) => {
+    options.onNativeAgentReady?.();
+    return { ...verified, modelRef: "qoderharness/mode-" + "1".repeat(32) };
+  });
+  const prepared = await prepareAgentOnboarding(invocation(), "bot-empty", {
+    name: "New agent",
+    onboarding: true,
+  });
+  expect(prepared.userStartsConversation).toBe(true);
+});
 it("verifies primary inference before creation without using its output as the greeting", async () => {
   activeConfig();
   vi.mocked(verifySetupInferenceConfig).mockResolvedValue(verified);
@@ -81,6 +93,7 @@ it("verifies primary inference before creation without using its output as the g
     onboarding: true,
   });
   expect(prepared.expectedConfigHash).toBe("source-hash");
+  expect(prepared.userStartsConversation).toBeUndefined();
   expect(vi.mocked(verifySetupInferenceConfig).mock.calls[0]?.[0]).toMatchObject({
     agentId: "bot-stable",
     modelTarget: "primary",

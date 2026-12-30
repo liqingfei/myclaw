@@ -367,12 +367,14 @@ export const agentsHandlers: GatewayRequestHandlers = {
               }),
               error: applicationError,
             }
-          : await completeAgentOnboarding(options, result.agentId)
+          : preparation.userStartsConversation
+            ? await completeAgentOnboarding(options, result.agentId, undefined, true)
+            : await completeAgentOnboarding(options, result.agentId)
         : undefined;
       let onboardingOperatorAuthority:
         | Awaited<ReturnType<typeof captureGatewayOperatorRunAuthority>>
         | undefined;
-      if (onboarding?.status === "completed" && client) {
+      if (!preparation?.userStartsConversation && onboarding?.status === "completed" && client) {
         try {
           onboardingOperatorAuthority = await captureGatewayOperatorRunAuthority({
             client,
@@ -410,7 +412,7 @@ export const agentsHandlers: GatewayRequestHandlers = {
         },
         undefined,
       );
-      if (onboarding?.status === "completed" && (!client || onboardingOperatorAuthority)) {
+      if (!preparation?.userStartsConversation && onboarding?.status === "completed" && (!client || onboardingOperatorAuthority)) {
         const onboardingOptions =
           client && onboardingOperatorAuthority
             ? {

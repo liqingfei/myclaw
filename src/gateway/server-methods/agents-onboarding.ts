@@ -48,6 +48,7 @@ import { createSystemAgentGatewayRuntime } from "./system-agent-execution.js";
 import type { GatewayRequestHandlerOptions } from "./types.js";
 
 export type PreparedAgentOnboarding = {
+  userStartsConversation?: true;
   expectedConfigHash: string | null;
   assertAuthorityCurrent: () => void;
   assertCurrent: () => void;
@@ -93,7 +94,9 @@ export async function prepareAgentOnboarding(
     ...(params.model ? { model: params.model } : {}),
     ...(params.workspace ? { workspace: params.workspace } : {}),
   });
+  let userStartsConversation = false;
   const verification = await verifySetupInferenceConfig({
+    onNativeAgentReady: () => { userStartsConversation = true; },
     config: candidate,
     agentId,
     modelTarget: "primary",
@@ -108,6 +111,7 @@ export async function prepareAgentOnboarding(
   }
   return {
     expectedConfigHash: snapshot.hash ?? null,
+    ...(userStartsConversation ? { userStartsConversation: true as const } : {}),
     assertAuthorityCurrent: authority.assertCurrent,
     assertCurrent,
   };
@@ -124,6 +128,7 @@ export async function completeAgentOnboarding(
     templateInitialization?: SessionEntry["templateInitialization"];
     recover?: true;
   },
+  userStartsConversation = false,
 ): Promise<
   NonNullable<AgentsCreateResult["onboarding"]> & {
     rollback?: (() => Promise<void>) & {
@@ -179,7 +184,7 @@ export async function completeAgentOnboarding(
         requestingOperatorProfileId: options.client?.authenticatedUserProfile?.profileId,
         operatorRoleActor: resolveGatewayOperatorRoleActor(options.client),
         commitGuard: authority.assertCurrent,
-        ...(!prePublication
+        ...(!prePublication && !userStartsConversation
           ? {
               initialAssistantMessage: {
                 // This is saved conversation, not model output or a delivery-only mirror.
