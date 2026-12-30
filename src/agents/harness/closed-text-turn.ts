@@ -36,7 +36,9 @@ type Receipt = {
   anchor?: TranscriptEntryAnchor;
 };
 function check(value: unknown): asserts value {
-  if (!value) throw new Error("Closed text turn authority lost");
+  if (!value) {
+    throw new Error("Closed text turn authority lost");
+  }
 }
 
 // Identity, destination, and both privileged operations remain in the host.
@@ -87,7 +89,9 @@ export function bindClosedTextTurn(
   }
   current();
   function release() {
-    if (released) return;
+    if (released) {
+      return;
+    }
     released = true;
     try {
       lease?.release();

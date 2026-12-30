@@ -102,9 +102,13 @@ it("rejects another user row at the same chat key before acquiring a lease", () 
 it.each(["before", "preparation", "receipt"])("observes revocation at %s", async (point) => {
   const t = fixture();
   const lease = t.authorize();
-  if (point === "before") t.ctrl.abort();
+  if (point === "before") {
+    t.ctrl.abort();
+  }
   t.append.mockImplementation(async (message, check) => {
-    if (point === "preparation") t.ctrl.abort();
+    if (point === "preparation") {
+      t.ctrl.abort();
+    }
     check();
     t.ctrl.abort();
     return {
@@ -144,9 +148,15 @@ it.each([
     ) {
       anchor[key] = "other";
     }
-    if (key === "rawSeq") anchor.rawSeq = t.user.rawSeq;
-    if (key === "model" || key === "provider") message[key] = "other";
-    if (key === "text") message.content[0].text = "other";
+    if (key === "rawSeq") {
+      anchor.rawSeq = t.user.rawSeq;
+    }
+    if (key === "model" || key === "provider") {
+      message[key] = "other";
+    }
+    if (key === "text") {
+      message.content[0].text = "other";
+    }
     return { appended: false, message, messageId: key === "messageId" ? "other" : "a", anchor };
   });
   await expect(t.cap.commit("text")).rejects.toThrow();
@@ -159,7 +169,7 @@ it("denies stale host and carrier without binding", () => {
     const t = fixture();
     const check = side === "source" ? t.source : t.ports.carrier.assertCurrent;
     check.mockImplementation(() => {
-      throw Error("stale");
+      throw new Error("stale");
     });
     expect(t.authorize).toThrow();
     expect(t.bind).not.toHaveBeenCalled();
