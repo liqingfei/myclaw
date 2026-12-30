@@ -1,3 +1,12 @@
+import {
+  isTranscriptTurnContinuation,
+  sameTranscriptEntryAnchor,
+  snapshotTranscriptTurnAdmission,
+  transcriptAnchorMatchesTarget,
+  type TranscriptEntryAnchor,
+  type TranscriptTurnAdmission,
+} from "../../config/sessions/transcript-entry-anchor.js";
+
 // Host-internal only. Do not export through the plugin SDK.
 export type TextScope = Readonly<{
   runId: string;
@@ -6,14 +15,6 @@ export type TextScope = Readonly<{
   agentId: string;
   provider: string;
   modelId: string;
-}>;
-export type UserReceipt = Readonly<{
-  entryId: string;
-  logicalTurnId: string;
-  agentId: string;
-  sessionKey: string;
-  sessionId: string;
-  storePath?: string;
 }>;
 type Lease = Readonly<{ signal: AbortSignal; assertCurrent(): void; release(): void }>;
 export type ClosedCarrier = Readonly<{
@@ -32,10 +33,12 @@ type Receipt = {
   appended: boolean;
   messageId: string;
   message: TextRow;
-  anchor?: { agentId: string; sessionId: string; entryId: string } | null;
+  anchor?: TranscriptEntryAnchor;
 };
 function check(value: unknown): asserts value {
-  if (!value) throw new Error("Closed text turn authority lost");
+  if (!value) {
+    throw new Error("Closed text turn authority lost");
+  }
 }
 
 // Identity, destination, and both privileged operations remain in the host.
@@ -44,21 +47,24 @@ export function bindClosedTextTurn(
   scope: TextScope,
   ports: {
     source(): void;
-    admission(): UserReceipt | undefined;
+    admission(): TranscriptTurnAdmission | undefined;
     carrier: ClosedCarrier;
     bind(): Lease | undefined;
     append(message: TextRow, assertCurrent: () => void): Promise<Receipt>;
   },
 ) {
   const fixed = Object.freeze({ ...scope });
-  const receipt = Object.freeze({ ...ports.admission() });
+  const admitted = ports.admission();
+  check(admitted);
+  const receipt = Object.freeze(snapshotTranscriptTurnAdmission(admitted));
   check(Object.values(fixed).every((v) => typeof v === "string" && v.trim()));
   check(
     receipt.entryId &&
       receipt.logicalTurnId &&
-      receipt.sessionKey === fixed.sessionKey &&
-      receipt.sessionId === fixed.sessionId &&
-      receipt.agentId === fixed.agentId,
+      receipt.role === "user" &&
+      receipt.storePath &&
+      receipt.generation &&
+      transcriptAnchorMatchesTarget(receipt, fixed),
   );
   let opened = false,
     claimed = false,
@@ -73,19 +79,19 @@ export function bindClosedTextTurn(
     const r = ports.admission();
     check(
       r &&
-        r.entryId === receipt.entryId &&
+        r.role === receipt.role &&
         r.logicalTurnId === receipt.logicalTurnId &&
-        r.sessionId === receipt.sessionId &&
-        r.sessionKey === receipt.sessionKey &&
-        r.agentId === receipt.agentId &&
-        r.storePath === receipt.storePath,
+        r.storePath === receipt.storePath &&
+        sameTranscriptEntryAnchor(receipt, r),
     );
     lease?.signal.throwIfAborted();
     lease?.assertCurrent();
   }
   current();
   function release() {
-    if (released) return;
+    if (released) {
+      return;
+    }
     released = true;
     try {
       lease?.release();
@@ -148,8 +154,7 @@ export function bindClosedTextTurn(
       check(
         saved.messageId &&
           saved.anchor?.entryId === saved.messageId &&
-          saved.anchor.agentId === fixed.agentId &&
-          saved.anchor.sessionId === fixed.sessionId &&
+          isTranscriptTurnContinuation(receipt, saved.anchor) &&
           typeof saved.appended === "boolean" &&
           row.role === "assistant" &&
           row.model === fixed.modelId &&

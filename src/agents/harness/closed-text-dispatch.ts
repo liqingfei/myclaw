@@ -11,11 +11,15 @@ const carriers = new WeakMap<
   { owner: string; issue: Issuer; stop: AbortController }
 >();
 export function attachClosedTextCarrier(harness: AgentHarness, owner: string, issue: Issuer) {
-  if (!owner || carriers.has(harness)) throw new Error("Invalid closed text registration");
+  if (!owner || carriers.has(harness)) {
+    throw new Error("Invalid closed text registration");
+  }
   const grant = { owner, issue, stop: new AbortController() };
   carriers.set(harness, grant);
   return () => {
-    if (carriers.get(harness) === grant) carriers.delete(harness);
+    if (carriers.get(harness) === grant) {
+      carriers.delete(harness);
+    }
     grant.stop.abort();
   };
 }
@@ -35,8 +39,9 @@ export function prepareClosedTextDispatch(
     internal.runtimePluginToolGrant ||
     Reflect.get(internal, "systemAgentTool") ||
     params.permissionMode === "full"
-  )
-    return;
+  ) {
+    return undefined;
+  }
   const {
     sessionKey,
     sessionId,
@@ -56,11 +61,14 @@ export function prepareClosedTextDispatch(
     !host ||
     params.model?.id !== modelId ||
     params.model.provider !== provider
-  )
-    return;
+  ) {
+    return undefined;
+  }
   const recorder = internal.userTurnTranscriptRecorder;
   const user = recorder?.getAdmissionReceipt();
-  if (!recorder || !user) return;
+  if (!recorder || !user) {
+    return undefined;
+  }
   const scope = Object.freeze({ agentId, sessionKey, sessionId, runId, modelId, provider });
   const active = host.assertActive;
   const source = () => {
@@ -72,12 +80,15 @@ export function prepareClosedTextDispatch(
       carriers.get(harness) !== grant ||
       host.assertActive !== active ||
       internal.userTurnTranscriptRecorder !== recorder
-    )
+    ) {
       throw new Error("Retired host text dispatch");
+    }
   };
   source();
   const carrier = grant.issue(scope);
-  if (!carrier) return;
+  if (!carrier) {
+    return undefined;
+  }
   const { storePath } = user;
   const turn = bindClosedTextTurn(scope, {
     carrier,
@@ -100,7 +111,9 @@ export function prepareClosedTextDispatch(
         message,
         preparation: { source: assertCurrent },
       });
-      if (saved.kind !== "result") throw new Error("Host text append refused");
+      if (saved.kind !== "result") {
+        throw new Error("Host text append refused");
+      }
       return saved.result;
     },
   });

@@ -9,8 +9,26 @@ const scope = {
   modelId: "m",
   runId: "r",
 };
+const anchorTarget = { ...scope, storePath: "store", generation: "g" };
+function assistantAnchor() {
+  return {
+    ...anchorTarget,
+    entryId: "a",
+    rawSeq: 2,
+    activeMessagePosition: 1,
+    effectiveParentId: "u",
+  };
+}
 function fixture() {
-  const user = { ...scope, entryId: "u", logicalTurnId: "logical", storePath: "store" };
+  const user = {
+    ...anchorTarget,
+    entryId: "u",
+    logicalTurnId: "logical",
+    role: "user" as const,
+    rawSeq: 1,
+    activeMessagePosition: 0,
+    effectiveParentId: null,
+  };
   const ctrl = new AbortController();
   const release = vi.fn();
   const carrier = { open: vi.fn(), assertCurrent: vi.fn() };
@@ -22,7 +40,7 @@ function fixture() {
       appended: true,
       message,
       messageId: "a",
-      anchor: { entryId: "a", agentId: "alpha", sessionId: "s" },
+      anchor: assistantAnchor(),
     };
   });
   const ports = { admission: () => user, bind, source, carrier, append };
@@ -58,30 +76,46 @@ it("binds one actual model per query and releases exactly once", async () => {
   expect(t.release).toHaveBeenCalledOnce();
   expect(() => lease.assertCurrent()).toThrow();
 });
-it.each(["entryId", "logicalTurnId", "agentId", "sessionKey", "sessionId", "storePath"] as const)(
-  "rejects a changed user %s before persistence",
-  async (key) => {
-    const t = fixture();
-    t.authorize();
-    t.user[key] = "other";
-    await expect(t.cap.commit("text")).rejects.toThrow();
-    expect(t.append).not.toHaveBeenCalled();
-    t.close();
-  },
-);
+it.each([
+  "entryId",
+  "logicalTurnId",
+  "agentId",
+  "sessionKey",
+  "sessionId",
+  "storePath",
+  "generation",
+] as const)("rejects a changed user %s before persistence", async (key) => {
+  const t = fixture();
+  t.authorize();
+  t.user[key] = "other";
+  await expect(t.cap.commit("text")).rejects.toThrow();
+  expect(t.append).not.toHaveBeenCalled();
+  t.close();
+});
+it("rejects another user row at the same chat key before acquiring a lease", () => {
+  const t = fixture();
+  t.user.rawSeq++;
+  expect(t.authorize).toThrow();
+  expect(t.bind).not.toHaveBeenCalled();
+  t.close();
+});
 it.each(["before", "preparation", "receipt"])("observes revocation at %s", async (point) => {
   const t = fixture();
   const lease = t.authorize();
-  if (point === "before") t.ctrl.abort();
+  if (point === "before") {
+    t.ctrl.abort();
+  }
   t.append.mockImplementation(async (message, check) => {
-    if (point === "preparation") t.ctrl.abort();
+    if (point === "preparation") {
+      t.ctrl.abort();
+    }
     check();
     t.ctrl.abort();
     return {
       appended: true,
       message,
       messageId: "a",
-      anchor: { entryId: "a", agentId: "alpha", sessionId: "s" },
+      anchor: assistantAnchor(),
     };
   });
   await expect(t.cap.commit("text")).rejects.toThrow();
@@ -89,30 +123,53 @@ it.each(["before", "preparation", "receipt"])("observes revocation at %s", async
   t.close();
   expect(t.release).toHaveBeenCalledOnce();
 });
-it.each(["messageId", "sessionId", "agentId", "model", "provider", "text"])(
-  "rejects conflicting host receipt %s",
-  async (key) => {
-    const t = fixture();
-    t.authorize();
-    t.append.mockImplementation(async (message) => {
-      const anchor = { entryId: "a", agentId: "alpha", sessionId: "s" };
-      if (key === "sessionId" || key === "agentId") anchor[key] = "other";
-      if (key === "model" || key === "provider") message[key] = "other";
-      if (key === "text") message.content[0].text = "other";
-      return { appended: false, message, messageId: key === "messageId" ? "other" : "a", anchor };
-    });
-    await expect(t.cap.commit("text")).rejects.toThrow();
-    await expect(t.cap.commit("text")).rejects.toThrow();
-    expect(t.append).toHaveBeenCalledOnce();
-    t.close();
-  },
-);
+it.each([
+  "messageId",
+  "sessionId",
+  "agentId",
+  "sessionKey",
+  "storePath",
+  "generation",
+  "rawSeq",
+  "model",
+  "provider",
+  "text",
+] as const)("rejects conflicting host receipt %s", async (key) => {
+  const t = fixture();
+  t.authorize();
+  t.append.mockImplementation(async (message) => {
+    const anchor = assistantAnchor();
+    if (
+      key === "sessionId" ||
+      key === "agentId" ||
+      key === "sessionKey" ||
+      key === "storePath" ||
+      key === "generation"
+    ) {
+      anchor[key] = "other";
+    }
+    if (key === "rawSeq") {
+      anchor.rawSeq = t.user.rawSeq;
+    }
+    if (key === "model" || key === "provider") {
+      message[key] = "other";
+    }
+    if (key === "text") {
+      message.content[0].text = "other";
+    }
+    return { appended: false, message, messageId: key === "messageId" ? "other" : "a", anchor };
+  });
+  await expect(t.cap.commit("text")).rejects.toThrow();
+  await expect(t.cap.commit("text")).rejects.toThrow();
+  expect(t.append).toHaveBeenCalledOnce();
+  t.close();
+});
 it("denies stale host and carrier without binding", () => {
   for (const side of ["source", "carrier"]) {
     const t = fixture();
     const check = side === "source" ? t.source : t.ports.carrier.assertCurrent;
     check.mockImplementation(() => {
-      throw Error("stale");
+      throw new Error("stale");
     });
     expect(t.authorize).toThrow();
     expect(t.bind).not.toHaveBeenCalled();
