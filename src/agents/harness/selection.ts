@@ -37,6 +37,7 @@ import {
 import type { SystemAgentToolOptions } from "../tools/system-agent-tool.js";
 import { copyCoreTtsAttemptResultProvenance } from "../tools/tts-tool-result-provenance.js";
 import { createOpenClawAgentHarness, isBuiltInOpenClawAgentHarness } from "./builtin-openclaw.js";
+import { prepareClosedTextDispatch } from "./closed-text-dispatch.js";
 import {
   resolveContextEngineCompletionRuntimeContext,
   runWithContextEngineAssemblyAttempt,
@@ -429,18 +430,30 @@ export async function runAgentHarnessAttempt(
                   : undefined,
                 pluginAttempt.setToolPolicyScope,
               );
-          const effectiveAttemptParams =
+          const baseParams =
             hostOpenClawAuthority && preparedParams.pluginHarnessToolPolicyRestricted
               ? { ...preparedParams, pluginHarnessToolPolicyRestricted: false }
               : preparedParams;
-          assertPluginHarnessConversationToolPolicySupport(
-            harness,
-            effectiveAttemptParams.pluginHarnessToolPolicyRestricted === true &&
-              !nativePermissionsConsented,
-          );
+          const closed =
+            !selection.builtIn && !nativePermissionsConsented && !hostOpenClawAuthority
+              ? prepareClosedTextDispatch(
+                  harness,
+                  selection.ownerPluginId,
+                  baseParams,
+                  internalParams,
+                )
+              : undefined;
+          const effectiveAttemptParams = closed?.params ?? baseParams;
+          if (!closed) {
+            assertPluginHarnessConversationToolPolicySupport(
+              harness,
+              effectiveAttemptParams.pluginHarnessToolPolicyRestricted === true &&
+                !nativePermissionsConsented,
+            );
+          }
           // Load the calculator only after admission and final host policy preparation.
-          return import("./tool-authority.runtime.js").then(
-            ({ withPreparedEmbeddedRunToolAuthority }) => {
+          return import("./tool-authority.runtime.js")
+            .then(({ withPreparedEmbeddedRunToolAuthority }) => {
               const toolAuthorityParams = {
                 admittedRunContext: internalParams.admittedRunContext,
                 replyOperation: internalParams.replyOperation,
@@ -476,8 +489,8 @@ export async function runAgentHarnessAttempt(
                     },
                 (prepared) => pluginAttempt.runWithHostScope(() => runPreparedAttempt(prepared)),
               );
-            },
-          );
+            })
+            .finally(() => closed?.release());
         }),
       );
     ({ result, assembly } = await runWithContextEngineAssemblyAttempt(run));
